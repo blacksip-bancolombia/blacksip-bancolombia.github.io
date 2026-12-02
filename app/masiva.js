@@ -7,7 +7,10 @@
 const M = { cambios: [], archivo: '', aplicando: false };
 const SEP = '; ';                                      // separador de varios valores en una celda
 const P_FIJAS = [['Nombre', 'nombre'], ['Título SEO', 'titulo'], ['Descripción', 'descripcion'], ['Descripción corta', 'descripcion_corta'], ['Meta descripción', 'meta'], ['Palabras clave', 'palabras']];
-const S_FIJAS = ['Activo', 'Nombre SKU', 'RefId', 'Precio'];          // Precio = costo, base y lista con el mismo valor
+// Inmobiliario: un solo Precio (= costo, base y lista). Movilidad: costo, base y lista por separado.
+const PRECIOS_SEP = [['Precio costo', 'costo'], ['Precio base', 'base'], ['Precio lista', 'lista']];
+const S_FIJAS_DE = () => ['Activo', 'Nombre SKU', 'RefId', ...(MK.precios === 'separados' ? PRECIOS_SEP.map(x => x[0]) : ['Precio'])];
+const S_TODAS = ['Activo', 'Nombre SKU', 'RefId', 'Precio', 'Precio costo', 'Precio base', 'Precio lista'];   // también Excel viejos
 const LISTA_UNA = [5, 6], LISTA_VARIAS = [7], MULTILINEA = [2, 9];
 const txt = v => String(v ?? '').replace(/\r\n/g, '\n').trim();
 const normM = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -61,7 +64,7 @@ async function descargar(idBoton, armar, prefijo) {
 }
 
 // Encabezado amarillo = columna que se puede editar; negro = solo referencia. Precio con separador de miles.
-const estiloCarga = (cols, fijas) => (r, c) => r === 0 ? (c < fijas ? 11 : 7) : c < fijas ? 2 : (cols[c] === 'Precio' ? 15 : 8);
+const estiloCarga = (cols, fijas) => (r, c) => r === 0 ? (c < fijas ? 11 : 7) : c < fijas ? 2 : (String(cols[c]).startsWith('Precio') ? 15 : 8);
 async function armarExcel(fichas) {
   // Columnas de especificaciones: unión de todos los proyectos, en el orden en que aparecen
   const specP = new Map(), specS = new Map();
@@ -70,6 +73,7 @@ async function armarExcel(fichas) {
     for (const s of f.sku_campos || []) if (!specS.has(s.nombre)) specS.set(s.nombre, { tipo_id: s.tipo_id ?? null, opciones: s.opciones || null });
   }
   const colsP = ['ProductId', MK.Item, MK.Grupo, ...P_FIJAS.map(x => x[0]), ...specP.keys()];
+  const S_FIJAS = S_FIJAS_DE();
   const colsS = ['SkuId', 'ProductId', MK.Item, ...S_FIJAS, ...specS.keys()];
   // La primera fila marca el marketplace: un Excel de Inmobiliario no se puede subir en Movilidad (ni al revés)
   const original = [['hoja', 'id', 'columna', 'valor'], ['_mercado', 0, 'marketplace', MK.nombre]];
@@ -86,11 +90,13 @@ async function armarExcel(fichas) {
     for (const s of f.skus || []) {
       if (s.error || s.config) continue;              // el SKU de configuración interna no se descarga
       const pr = s.precio || {};
-      const fs = [s.id, p.id, p.nombre || '', s.activo ? 'Sí' : 'No', txt(s.nombre), txt(s.ref_id), pr.base ?? ''];
+      const fs = [s.id, p.id, p.nombre || '', s.activo ? 'Sí' : 'No', txt(s.nombre), txt(s.ref_id),
+        ...(MK.precios === 'separados' ? PRECIOS_SEP.map(x => pr[x[1]] ?? '') : [pr.base ?? ''])];
       original.push(['SKUs', s.id, '__fila', '1']); original.push(['SKUs', s.id, 'Activo', s.activo ? 'Sí' : 'No']);
       if (txt(s.nombre)) original.push(['SKUs', s.id, 'Nombre SKU', txt(s.nombre)]);
       if (txt(s.ref_id)) original.push(['SKUs', s.id, 'RefId', txt(s.ref_id)]);
-      if (pr.base != null) original.push(['SKUs', s.id, 'Precio', String(pr.base)]);
+      if (MK.precios === 'separados') { for (const [col, k] of PRECIOS_SEP) if (pr[k] != null) original.push(['SKUs', s.id, col, String(pr[k])]); }
+      else if (pr.base != null) original.push(['SKUs', s.id, 'Precio', String(pr.base)]);
       for (const [nombre, t] of specS) {
         const x = (s.specs || []).find(y => y.nombre === nombre); const v = x ? celda(t.tipo_id, x.valores || []) : '';
         fs.push(v); if (v) original.push(['SKUs', s.id, nombre, v]);
@@ -120,7 +126,8 @@ async function armarExcel(fichas) {
     ['1. Edite solo las columnas de encabezado amarillo. Las de encabezado negro (ProductId, SkuId, ' + MK.Item + ', ' + MK.Grupo + ') son de referencia: el nombre se cambia en la columna Nombre.'],
     ['2. No cambie el orden ni el nombre de las columnas, y no borre las hojas ocultas.'],
     ['3. Campos de lista: elija de la flecha desplegable. Varias opciones en una celda: sepárelas con punto y coma (;).'],
-    ['4. Activo: Sí o No. Precio: solo números, sin puntos de miles (ej. 964064622). Se aplica igual a costo, base y lista en VTEX.'],
+    [MK.precios === 'separados' ? '4. Activo: Sí o No. Precio costo, base y lista: solo números, sin puntos de miles (ej. 89900000); cada uno se aplica por separado en VTEX.'
+                                   : '4. Activo: Sí o No. Precio: solo números, sin puntos de miles (ej. 964064622). Se aplica igual a costo, base y lista en VTEX.'],
     ['5. Celdas vacías que tenían valor no se borran en VTEX (vaciar no está soportado).'],
     ['6. Suba el archivo en la app (Carga masiva → Subir). Verá cada cambio antes de aplicarlo.'],
     ['7. Si alguien cambió algo en VTEX después de esta descarga, ese campo sale como CONFLICTO y no se sobrescribe.'],
@@ -175,7 +182,7 @@ function detectar(libro) {
       for (const [i, c] of Object.entries(campos[hoja] || {})) {
         const crudo = fila[Number(i)]; const antes = orig[hoja + '|' + id + '|' + c.nombre] ?? '';
         let nuevo = typeof crudo === 'number' ? String(crudo) : txt(crudo);
-        const fija = hoja === 'Productos' ? P_FIJAS.some(x => x[0] === c.nombre) : S_FIJAS.includes(c.nombre);
+        const fija = hoja === 'Productos' ? P_FIJAS.some(x => x[0] === c.nombre) : S_TODAS.includes(c.nombre);
         const lista = !fija && (LISTA_UNA.includes(c.tipo_id) || LISTA_VARIAS.includes(c.tipo_id));
         const igual = lista ? partes(antes).map(normM).sort().join('|') === partes(nuevo).map(normM).sort().join('|')
           : (c.nombre.startsWith('Precio') && nuevo !== '' && antes !== '' ? Number(nuevo) === Number(antes) : nuevo === antes);
@@ -287,84 +294,107 @@ async function descargarResultado() {
 }
 
 /* ---------------- Planilla de precios y estado (por constructora / concesionario) ----------------
- * Una fila por SKU: nombre, área o versión, Id (oculto), precio actual/nuevo y estado actual/nuevo.
- * Pensada para enviarla al cliente: solo se editan las columnas amarillas. La hoja oculta _planilla guarda
- * el marketplace y los valores del momento de la descarga, para detectar los cambios al subirla.
+ * Versión 2 (02/12/2026): ProductId y SkuId visibles. Inmobiliario: un precio (costo = base = lista). Movilidad: costo, base y lista.
+ * Solo se editan las columnas amarillas. La hoja oculta _planilla guarda marketplace, versión, columnas y los valores al descargar.
+ * Las planillas de la versión 1 (Id Bancolombia oculto en la columna C) se siguen pudiendo subir.
  */
 const PL = { hoja: 'Precios y estado', fila0: 3 };                     // filas 1-3: título, descripciones y encabezados
 const ESTADOS = ['Publicado', 'No publicado'];
+const PRECIO_TXT = { unico: 'precio', costo: 'precio de costo', base: 'precio base', lista: 'precio de lista' };
+function columnasPlanilla() {
+  const info = t => 'En este campo verás reflejado ' + t + '.\nNo es un campo editable, solo informativo.';
+  const edit = t => 'En este campo podrás actualizar ' + t + '.\nCampo editable (solo números, sin puntos ni signos).';
+  const cols = [
+    { clave: 'pid', h: 'ProductId', d: 'Id del ' + MK.item + '.\nNo editable.', w: 13 },
+    { clave: 'sku', h: 'SkuId', d: 'Id del SKU.\nNo editable.', w: 12 },
+    { clave: 'nombre', h: 'Nombre de ' + MK.Item, d: info('el nombre de tus ' + MK.items), w: 40 },
+    { clave: 'area', h: MK.area, d: MK.clave === 'movilidad' ? info('la versión de tu vehículo') : info('las áreas de tu proyecto'), w: 36 }];
+  const tipos = MK.precios === 'separados' ? [['costo', 'Precio Costo'], ['base', 'Precio Base'], ['lista', 'Precio Lista']] : [['unico', 'Precio']];
+  for (const [k, h] of tipos) cols.push(
+    { clave: 'p:' + k + ':actual', h: h + ' Actual', d: info('el ' + PRECIO_TXT[k] + ' actual'), w: 17, num: true },
+    { clave: 'p:' + k + ':nuevo', h: h + ' Nuevo', d: edit('el ' + PRECIO_TXT[k]), w: 17, num: true, edit: true });
+  cols.push({ clave: 'e:actual', h: 'Estado Actual', d: info('el estado actual'), w: 16 },
+            { clave: 'e:nuevo', h: 'Estado Nuevo', d: 'En este campo podrás actualizar el estado: Publicado o No publicado.\nCampo editable.', w: 16, edit: true });
+  return cols;
+}
 function armarPlanilla(fichas, nombre) {
-  const filas = [
-    ['Bancolombia', 'Actualizaciones de Precios y estado', '', '', '', MK.marca, ''],
-    ['En este campo verás reflejado el nombre de tus ' + MK.items + '.\nNo es un campo editable, solo informativo.',
-     MK.clave === 'movilidad' ? 'En este campo verás reflejada la versión de tu vehículo.\nNo es un campo editable, solo informativo.'
-                              : 'En este campo verás reflejadas las áreas de tu proyecto.\nNo es un campo editable, solo informativo.',
-     'Id interno\nSe debe ocultar',
-     'En este campo verás reflejado el precio actual.\nNo es un campo editable, solo informativo.',
-     'En este campo podrás actualizar el precio.\nCampo editable (solo números, sin puntos ni signos).',
-     'En este campo verás reflejado el estado actual.\nNo es un campo editable, solo informativo.',
-     'En este campo podrás actualizar el estado: Publicado o No publicado.\nCampo editable.'],
-    ['Nombre de ' + MK.Item, MK.area, 'Id Bancolombia', 'Precio Actual', 'Precio Nuevo', 'Estado Actual', 'Estado Nuevo']];
-  const oculta = [['_mercado', MK.nombre], ['_grupo', nombre], ['_descargado', new Date().toISOString()], ['sku_id', 'product_id', 'precio', 'estado', 'nombre']];
+  const cols = columnasPlanilla(), n = cols.length, L = Excel.col;
+  const filas = [cols.map((c, i) => i === 0 ? 'Bancolombia' : i === 2 ? 'Actualizaciones de Precios y estado' : i === n - 2 ? MK.marca : ''),
+                 cols.map(c => c.d), cols.map(c => c.h)];
+  const oculta = [['_mercado', MK.nombre], ['_version', '2'], ['_columnas', cols.map(c => c.clave).join(',')], ['_grupo', nombre],
+                  ['_descargado', new Date().toISOString()], ['sku_id', 'product_id', 'costo', 'base', 'lista', 'estado', 'nombre']];
   for (const f of fichas) for (const s of f.skus || []) {
     if (s.error || s.config) continue;                // el SKU de configuración interna no se descarga
-    const precio = s.precio && s.precio.base != null ? Number(s.precio.base) : '';
+    const pr = s.precio || {}, num = v => v == null || v === '' ? '' : Number(v);
     const estado = s.activo ? 'Publicado' : 'No publicado';
-    filas.push([f.producto.nombre || '', s.nombre || '', s.id, precio, precio, estado, estado]);
-    oculta.push([s.id, f.producto.id, precio === '' ? '' : String(precio), estado, f.producto.nombre || '']);
+    filas.push(cols.map(c => c.clave === 'pid' ? f.producto.id : c.clave === 'sku' ? s.id : c.clave === 'nombre' ? (f.producto.nombre || '') :
+      c.clave === 'area' ? (s.nombre || '') : c.clave.startsWith('e:') ? estado : num(pr[c.clave.split(':')[1] === 'unico' ? 'base' : c.clave.split(':')[1]])));
+    oculta.push([s.id, f.producto.id, num(pr.costo) === '' ? '' : String(pr.costo), num(pr.base) === '' ? '' : String(pr.base),
+                 num(pr.lista) === '' ? '' : String(pr.lista), estado, f.producto.nombre || '']);
   }
-  const n = filas.length;
-  const estilo = (r, c) => r === 0 ? (c === 1 ? 4 : 10) : r === 1 ? 5 : r === 2 ? (c === 4 || c === 6 ? 7 : 6) : c === 3 ? 15 : c === 4 ? 16 : (c === 6 ? 9 : 8);
+  const total = filas.length, iE = cols.findIndex(c => c.clave === 'e:nuevo');
+  const estilo = (r, c) => r === 0 ? (c >= 2 && c < n - 2 ? 4 : 10) : r === 1 ? 5 : r === 2 ? (cols[c].edit ? 7 : 6)
+    : cols[c].num ? (cols[c].edit ? 16 : 15) : cols[c].edit ? 9 : 8;
+  const precioTxt = MK.precios === 'separados'
+    ? '2. Precios (costo, base y lista): solo números, sin puntos de miles ni signo de pesos (ej. 89900000). Cada uno se aplica por separado en VTEX.'
+    : '2. Precio: solo números, sin puntos de miles ni signo de pesos (ej. 734840505). Se aplica igual a costo, base y lista en VTEX.';
   const instrucciones = [['Cómo usar esta planilla'],
-    ['1. Cambie solo las columnas amarillas: Precio Nuevo y Estado Nuevo. Las demás son informativas.'],
-    ['2. Precio: solo números, sin puntos de miles ni signo de pesos (ej. 734840505). Se aplica igual a costo, base y lista en VTEX.'],
+    ['1. Cambie solo las columnas amarillas (las que dicen "Nuevo"). Las demás son informativas.'], [precioTxt],
     ['3. Estado: elija de la lista Publicado o No publicado.'],
-    ['4. No cambie el orden de las filas ni de las columnas, y no borre la columna oculta Id Bancolombia.'],
+    ['4. No cambie el orden de las filas ni de las columnas, ni los valores de ProductId y SkuId.'],
     ['5. Para aplicar los cambios, suba el archivo en la app de BlackSip (Carga masiva → Subir y revisar), con ' + MK.nombre + ' seleccionado.'],
     [''], [MK.Grupo + ': ' + nombre + ' · descargado el ' + new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' }) + ' (valores leídos de VTEX en ese momento).']];
   return Excel.crear([
-    { nombre: PL.hoja, filas, anchos: [42, 38, 14, 18, 18, 18, 18], estilo, congelar: 3, ocultas: [2], horizontal: true,
-      combinar: ['B1:E1', 'F1:G1'], altos: { 0: 42, 1: 78, 2: 30 }, filtro: 'A3:G' + Math.max(3, n),
-      validaciones: [{ rango: 'G4:G' + Math.max(4, n + 200), lista: '"' + ESTADOS.join(',') + '"' }] },
+    { nombre: PL.hoja, filas, anchos: cols.map(c => c.w), estilo, congelar: 3, horizontal: true,
+      combinar: ['A1:B1', 'C1:' + L(n - 3) + '1', L(n - 2) + '1:' + L(n - 1) + '1'], altos: { 0: 42, 1: 84, 2: 32 }, filtro: 'A3:' + L(n - 1) + Math.max(3, total),
+      validaciones: [{ rango: L(iE) + '4:' + L(iE) + Math.max(4, total + 200), lista: '"' + ESTADOS.join(',') + '"' }] },
     { nombre: 'Instrucciones', filas: instrucciones, anchos: [120] },
     { nombre: '_planilla', filas: oculta, oculta: true }
   ]);
 }
 function detectarPlanilla(libro) {
   const meta = {}, orig = {};
-  for (const fila of libro._planilla) {
-    if (!fila || fila[0] === '' || fila[0] == null) continue;
-    if (String(fila[0]).startsWith('_')) { meta[fila[0]] = txt(fila[1]); continue; }
+  const filasOcultas = libro._planilla.filter(f => f && f[0] !== '' && f[0] != null);
+  for (const fila of filasOcultas) if (String(fila[0]).startsWith('_')) meta[fila[0]] = txt(fila[1]);
+  const v2 = meta._version === '2';
+  for (const fila of filasOcultas) {
+    if (String(fila[0]).startsWith('_')) continue;
     const id = Number(fila[0]); if (!Number.isInteger(id)) continue;
-    orig[id] = { product_id: Number(fila[1]), precio: txt(fila[2]), estado: txt(fila[3]), nombre: txt(fila[4]) };
+    orig[id] = v2 ? { product_id: Number(fila[1]), costo: txt(fila[2]), base: txt(fila[3]), lista: txt(fila[4]), estado: txt(fila[5]), nombre: txt(fila[6]) }
+                  : { product_id: Number(fila[1]), base: txt(fila[2]), estado: txt(fila[3]), nombre: txt(fila[4]) };
   }
   const mercado = meta._mercado || '';
   if (mercado !== MK.nombre) throw new Error('Esta planilla es de ' + (mercado || 'otro marketplace') + ' y la app está en ' + MK.nombre + '. Cambie el marketplace arriba y vuelva a subirla.');
   const filas = libro[PL.hoja];
   if (!filas) throw new Error('Falta la hoja "' + PL.hoja + '". Use la planilla descargada desde esta app.');
+  // Posición de cada columna: versión 2 según la lista guardada; versión 1 fija (Id en C, precio en E, estado en G)
+  const claves = v2 ? String(meta._columnas || '').split(',') : ['nombre', 'area', 'sku', 'p:unico:actual', 'p:unico:nuevo', 'e:actual', 'e:nuevo'];
+  const pos = k => claves.indexOf(k);
+  const preciosCol = claves.filter(k => /^p:\w+:nuevo$/.test(k)).map(k => k.split(':')[1]);
+  const CAMPO = { unico: 'Precio', costo: 'Precio costo', base: 'Precio base', lista: 'Precio lista' };
   const cambios = [], avisos = [];
   for (const fila of filas.slice(PL.fila0)) {
-    const id = Number(fila[2]); if (!Number.isInteger(id) || id <= 0) continue;
+    const id = Number(fila[pos('sku')]); if (!Number.isInteger(id) || id <= 0) continue;
     const o = orig[id]; if (!o) { avisos.push('SKU ' + id); continue; }
     const base = { hoja: 'SKUs', product_id: o.product_id, sku_id: id, proyecto: o.nombre, error: '', alerta: '', aplicar: true, resultado: '', detalle: '' };
-    // Precio
-    const crudo = fila[4], nuevoP = typeof crudo === 'number' ? String(crudo) : txt(crudo).replace(/[$\s.]/g, '').replace(',', '.');
-    if (nuevoP !== '' && !(o.precio !== '' && Number(nuevoP) === Number(o.precio))) {
-      const ch = { ...base, columna: 'Precio', campo: 'Precio', antes: o.precio, nuevo: nuevoP, envioAntes: o.precio };
-      const n = Number(nuevoP);
-      if (!Number.isFinite(n) || n <= 0) ch.error = 'Debe ser un número mayor que cero, sin puntos de miles ni signo de pesos.';
-      else { ch.envio = String(n); const a = Number(o.precio); if (a) { const pct = Math.round((n - a) / a * 100); if (Math.abs(pct) > 30) ch.alerta = (pct > 0 ? '+' : '') + pct + ' %'; } }
-      if (ch.envio === undefined) ch.envio = nuevoP;
-      if (ch.error) ch.aplicar = false;
+    if (v2 && pos('pid') >= 0 && Number(fila[pos('pid')]) !== o.product_id)
+      { cambios.push({ ...base, columna: 'ProductId', campo: 'ProductId', antes: String(o.product_id), nuevo: txt(fila[pos('pid')]), envio: '', envioAntes: '', error: 'El ProductId no se puede cambiar: deje el original.', aplicar: false }); continue; }
+    for (const k of preciosCol) {
+      const antes = o[k === 'unico' ? 'base' : k] ?? '', crudo = fila[pos('p:' + k + ':nuevo')];
+      const nuevoP = typeof crudo === 'number' ? String(crudo) : txt(crudo).replace(/[$\s.]/g, '').replace(',', '.');
+      if (nuevoP === '' && antes === '') continue;
+      if (nuevoP !== '' && antes !== '' && Number(nuevoP) === Number(antes)) continue;
+      const ch = { ...base, columna: CAMPO[k], campo: CAMPO[k], antes, nuevo: nuevoP, envio: nuevoP, envioAntes: antes };
+      const nn = Number(nuevoP);
+      if (nuevoP === '') { ch.error = 'Vaciar el precio no está soportado.'; ch.aplicar = false; }
+      else if (!Number.isFinite(nn) || nn <= 0) { ch.error = 'Debe ser un número mayor que cero, sin puntos de miles ni signo de pesos.'; ch.aplicar = false; }
+      else { ch.envio = String(nn); const a = Number(antes); if (a) { const pct = Math.round((nn - a) / a * 100); if (Math.abs(pct) > 30) ch.alerta = (pct > 0 ? '+' : '') + pct + ' %'; } }
       cambios.push(ch);
-    } else if (nuevoP === '' && o.precio !== '') {
-      cambios.push({ ...base, columna: 'Precio', campo: 'Precio', antes: o.precio, nuevo: '', envio: '', envioAntes: o.precio, error: 'Vaciar el precio no está soportado.', aplicar: false });
     }
-    // Estado
-    const e = normM(fila[6]);
+    const ce = fila[pos('e:nuevo')], e = normM(ce);
     const nuevoE = e === 'publicado' || e === 'activo' || e === 'si' ? 'Publicado' : e === 'no publicado' || e === 'inactivo' || e === 'no' ? 'No publicado' : null;
-    if (txt(fila[6]) && nuevoE !== o.estado) {
-      const ch = { ...base, columna: 'Estado', campo: 'Activo', antes: o.estado, nuevo: nuevoE || txt(fila[6]),
+    if (txt(ce) && nuevoE !== o.estado) {
+      const ch = { ...base, columna: 'Estado', campo: 'Activo', antes: o.estado, nuevo: nuevoE || txt(ce),
         envio: nuevoE === 'Publicado' ? 'Sí' : 'No', envioAntes: o.estado === 'Publicado' ? 'Sí' : 'No' };
       if (!nuevoE) { ch.error = 'Escriba Publicado o No publicado.'; ch.aplicar = false; }
       cambios.push(ch);

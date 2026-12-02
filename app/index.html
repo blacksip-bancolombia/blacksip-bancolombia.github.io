@@ -298,8 +298,8 @@
   const N8N = 'https://bic.blacksip.com';
   /* ---------- Marketplace: cada uno tiene su propio webhook en su flujo de n8n ---------- */
   const MERCADOS = {
-    inmobiliario: { clave: 'inmobiliario', nombre: 'Inmobiliario', webhook: 'trz-app', grupo: 'constructora', Grupo: 'Constructora', item: 'proyecto', items: 'proyectos', Item: 'Proyecto', un: 'una', gActivos: 'Constructoras activas', a_grupo: 'a la constructora', area: 'Área', marca: 'Tu360Inmobiliario' },
-    movilidad: { clave: 'movilidad', nombre: 'Movilidad', webhook: 'trz-app-movilidad', grupo: 'concesionario', Grupo: 'Concesionario', item: 'vehículo', items: 'vehículos', Item: 'Vehículo', un: 'un', gActivos: 'Concesionarios activos', a_grupo: 'al concesionario', area: 'Versión', marca: 'Tu360Movilidad' }
+    inmobiliario: { clave: 'inmobiliario', nombre: 'Inmobiliario', webhook: 'trz-app', grupo: 'constructora', Grupo: 'Constructora', item: 'proyecto', items: 'proyectos', Item: 'Proyecto', un: 'una', gActivos: 'Constructoras activas', a_grupo: 'a la constructora', area: 'Área', marca: 'Tu360Inmobiliario', precios: 'unico' },
+    movilidad: { clave: 'movilidad', nombre: 'Movilidad', webhook: 'trz-app-movilidad', grupo: 'concesionario', Grupo: 'Concesionario', item: 'vehículo', items: 'vehículos', Item: 'Vehículo', un: 'un', gActivos: 'Concesionarios activos', a_grupo: 'al concesionario', area: 'Versión', marca: 'Tu360Movilidad', precios: 'separados' }
   };
   const MK = (() => { let k = new URLSearchParams(location.search).get('m');
     if (!MERCADOS[k]) { try { k = sessionStorage.getItem('trz_mk'); } catch (e) { k = null; } }
@@ -545,7 +545,11 @@
         '<span class="tipo-campo">Al activar, VTEX revisa que tenga precio, imagen y stock</span></div>' +
         '<div class="k">Nombre SKU</div><div>' + ent('Nombre SKU', s.nombre) + '</div>' +
         '<div class="k">RefId</div><div>' + ent('RefId', s.ref_id) + '</div>' +
-        '<div class="k">Precio</div><div>' + ent('Precio', pr.base == null ? '' : String(pr.base), 'number') + '<span class="tipo-campo">Se aplica igual a costo, base y lista. Sin puntos de miles. Ej.: 964064622</span></div>';
+        (MK.precios === 'separados'
+          ? '<div class="k">Precio costo</div><div>' + ent('Precio costo', pr.costo == null ? '' : String(pr.costo), 'number') + '</div>' +
+            '<div class="k">Precio base</div><div>' + ent('Precio base', pr.base == null ? '' : String(pr.base), 'number') + '<span class="tipo-campo">Sin puntos de miles. Ej.: 89900000</span></div>' +
+            '<div class="k">Precio lista</div><div>' + ent('Precio lista', pr.lista == null ? '' : String(pr.lista), 'number') + '</div>'
+          : '<div class="k">Precio</div><div>' + ent('Precio', pr.base == null ? '' : String(pr.base), 'number') + '<span class="tipo-campo">Se aplica igual a costo, base y lista. Sin puntos de miles. Ej.: 964064622</span></div>');
       for (const f of camposSku) {
         const actual = (s.specs.find(x => (f.field_id && x.field_id === f.field_id) || x.nombre === f.nombre) || { valores: [] }).valores;
         h += '<div class="k">' + esc(campoVisible(f.nombre)) + '</div><div>' + (f.tipo_id === 7
@@ -664,7 +668,11 @@
       '<div class="form-sku"><label class="obl" for="nsNombre">Nombre del SKU</label><input id="nsNombre" maxlength="200" placeholder="' +
       (MK.clave === 'movilidad' ? 'Ej.: Touring 2.0 AT' : 'Ej.: Apartamento-60m²') + '">' +
       '<label for="nsRef">RefId</label><input id="nsRef" maxlength="100" placeholder="Opcional">' +
-      '<label class="obl" for="nsPrecio">Precio</label><input id="nsPrecio" inputmode="decimal" placeholder="Sin puntos de miles. Ej.: 450000000">' +
+      (MK.precios === 'separados'
+        ? '<label for="nsCosto">Precio costo</label><input id="nsCosto" inputmode="decimal" placeholder="Si lo deja vacío, queda igual al precio base">' +
+          '<label class="obl" for="nsPrecio">Precio base</label><input id="nsPrecio" inputmode="decimal" placeholder="Sin puntos de miles. Ej.: 89900000">' +
+          '<label for="nsLista">Precio lista</label><input id="nsLista" inputmode="decimal" placeholder="Si lo deja vacío, queda igual al precio base">'
+        : '<label class="obl" for="nsPrecio">Precio</label><input id="nsPrecio" inputmode="decimal" placeholder="Sin puntos de miles. Ej.: 450000000">') +
       campos.map(f => '<label>' + esc(campoVisible(f.nombre)) + '</label>' + control(f)).join('') + '</div>' +
       '<div id="nsError"></div><div class="acc"><button class="btn-sec" onclick="cerrarModal()">Cancelar</button><button class="btn-morado" id="btnAplicar" onclick="crearSku()">Crear SKU en VTEX</button></div>');
     setTimeout(() => $('nsNombre').focus(), 50);
@@ -677,7 +685,8 @@
     if ((fichaActual.skus || []).some(s => !s.config && String(s.nombre || '').trim().toLowerCase() === nombre.toLowerCase()) && !confirm('Ya existe un SKU con ese nombre. ¿Crear otro igual?')) return;
     const specs = [...document.querySelectorAll('#modal [data-spec]')].map(e => ({ campo: e.dataset.spec, field_id: Number(e.dataset.fid) || null, valor: e.value.trim() })).filter(x => x.valor);
     const id = fichaActual.producto.id; $('btnAplicar').disabled = true; $('btnAplicar').textContent = 'Creando…';
-    try { const r = await api({ accion: 'crear_sku', product_id: id, nuevo_sku: { nombre, ref_id: $('nsRef').value.trim(), precio, specs } }); pintarResultado(r.resultados || [], id); }
+    const extra = MK.precios === 'separados' ? { precio_costo: $('nsCosto').value.replace(/\s/g, ''), precio_lista: $('nsLista').value.replace(/\s/g, '') } : {};
+    try { const r = await api({ accion: 'crear_sku', product_id: id, nuevo_sku: { nombre, ref_id: $('nsRef').value.trim(), precio, specs, ...extra } }); pintarResultado(r.resultados || [], id); }
     catch (e) { $('btnAplicar').disabled = false; $('btnAplicar').textContent = 'Crear SKU en VTEX'; err(e.message); }
   }
   async function guardar() {
