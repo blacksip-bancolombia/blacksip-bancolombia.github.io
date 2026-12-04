@@ -888,7 +888,18 @@
         el('h3', { text: ETQ.productos + ' por ' + D.columnas[i].toLowerCase() }), el('div', { class: 'ayuda', text: 'Especificación de producto en VTEX' })]);
       const div = el('div', { id: 'g' + i }); t.appendChild(div); sec.appendChild(t);
       if (norm(D.columnas[i]) === 'departamento') { t.querySelector('.ayuda').textContent = 'Cada cuadro es un departamento, ubicado como en el mapa. Clic para filtrar'; mapaColombia(div, i); }
-      else if (norm(D.columnas[i]) === 'region') dona(div.id, contar(base, f => [f[i] || '(vacío)']), null, null, 'Distribución por región');
+      else if (norm(D.columnas[i]) === 'region') {
+        // Clic en una región: filtra todo el dashboard por esa región; otro clic en la misma quita el filtro
+        const cond = v => v === '(vacío)' ? { col: i, op: 'vacio', texto: D.columnas[i] + ': vacío' } : { col: i, op: 'igual', val: v, texto: D.columnas[i] + ': ' + v };
+        const igual = (a, b) => a.col === b.col && a.op === b.op && String(a.val ?? '') === String(b.val ?? '');
+        const activa = condiciones.find(c => c.col === i && (c.op === 'igual' || c.op === 'vacio'));
+        t.querySelector('.ayuda').textContent = 'Especificación de producto en VTEX. Clic en una región para filtrar';
+        dona(div.id, contar(base, f => [f[i] || '(vacío)']), v => {
+          const c = cond(v), ya = condiciones.findIndex(x => igual(x, c));
+          if (ya >= 0) { condiciones.splice(ya, 1); pintar(); } else agregarCondicion(c);
+        }, activa ? (activa.op === 'vacio' ? '(vacío)' : activa.val) : null, 'Distribución por región',
+          contar(D.filas, f => [f[i] || '(vacío)']).map(x => x.k));   // colores fijos: orden de todo el catálogo
+      }
       else hbar(div.id, contar(base, f => [f[i] || '(vacío)']), 10, null, null, tono[1]);
     });
     sinos.forEach(i => {
@@ -937,7 +948,7 @@
   }
 
   /** Anillo (dona) para pocas partes de un todo, con lista clicable para filtrar. */
-  function dona(id, datos, filtro, seleccionado, titulo) {
+  function dona(id, datos, filtro, seleccionado, titulo, ordenFijo) {
     const cont = document.getElementById(id); cont.textContent = '';
     if (!datos.length) { cont.appendChild(el('div', { class: 'vacio-graf', text: 'Sin datos en este filtro.' })); return; }
     // Orden validado para daltonismo: el amarillo va antes del rosado (rosado junto a celeste se confunde)
@@ -945,27 +956,33 @@
     let partes = datos.slice(0, 6);
     if (datos.length > 6) partes = datos.slice(0, 5).concat([{ k: 'Otras', v: datos.slice(5).reduce((a, x) => a + x.v, 0), otros: true }]);
     const total = partes.reduce((a, x) => a + x.v, 0);
+    // ordenFijo (opcional): lista de valores en un orden que no cambia al filtrar, para que cada valor conserve su color
+    const colorDe = (x, k) => { if (x.otros) return '#DAD7D5'; if (!ordenFijo) return paleta[k]; const j = ordenFijo.indexOf(x.k); return j >= 0 && j < 5 ? paleta[j] : COLORES.rosado; };
+    // filtro: 'cat'/'grupo' (filtros de arriba) o una función propia (p. ej. región)
+    const aplicar = v => typeof filtro === 'function' ? filtro(v) : filtrarPor(filtro, v);
     const R0 = 70, grosor = 24, C = 2 * Math.PI * R0;
     const svg = svgEl('svg', { viewBox: '0 0 190 190', width: '190', height: '190', role: 'img', 'aria-label': titulo || 'Distribución por categoría' });
     let acum = 0;
     partes.forEach((x, k) => {
       const largo = C * x.v / total;
-      const arco = svgEl('circle', { cx: 95, cy: 95, r: R0, fill: 'none', stroke: x.otros ? '#DAD7D5' : paleta[k], 'stroke-width': grosor,
+      const arco = svgEl('circle', { cx: 95, cy: 95, r: R0, fill: 'none', stroke: colorDe(x, k), 'stroke-width': grosor,
         'stroke-dasharray': Math.max(0, largo - 2) + ' ' + C, 'stroke-dashoffset': -acum, transform: 'rotate(-90 95 95)' });
-      arco.addEventListener('mousemove', ev => mostrarTip(ev, fmt.format(x.v) + ' (' + Math.round(100 * x.v / total) + '%)', x.k));
+      const clicArco = filtro && !x.otros;
+      arco.addEventListener('mousemove', ev => mostrarTip(ev, fmt.format(x.v) + ' (' + Math.round(100 * x.v / total) + '%)', x.k, clicArco ? 'Clic para filtrar' : ''));
       arco.addEventListener('mouseleave', ocultarTip);
+      if (clicArco) { arco.style.cursor = 'pointer'; arco.addEventListener('click', () => { ocultarTip(); aplicar(x.k); }); }
       svg.appendChild(arco); acum += largo;
     });
-    const t1 = svgEl('text', { x: 95, y: 92, 'text-anchor': 'middle', style: 'font:700 26px Quicksand, Arial, sans-serif;fill:#2c2a29' }); t1.textContent = fmt.format(total); svg.appendChild(t1);
-    const t2 = svgEl('text', { x: 95, y: 112, 'text-anchor': 'middle', style: 'font-size:11px;fill:#66625F' }); t2.textContent = ETQ.productos.toLowerCase(); svg.appendChild(t2);
+    const t1 = svgEl('text', { x: 95, y: 92, 'text-anchor': 'middle', style: 'font:700 26px Quicksand, Arial, sans-serif;fill:#2c2a29;pointer-events:none' }); t1.textContent = fmt.format(total); svg.appendChild(t1);
+    const t2 = svgEl('text', { x: 95, y: 112, 'text-anchor': 'middle', style: 'font-size:11px;fill:#66625F;pointer-events:none' }); t2.textContent = ETQ.productos.toLowerCase(); svg.appendChild(t2);
     const lista = el('div', { class: 'lista' });
     partes.forEach((x, k) => {
       const item = el('div', { class: 'item' + (seleccionado === x.k ? ' sel' : ''), tabindex: x.otros ? '-1' : '0' }, [
-        el('span', { class: 'clave', style: 'background:' + (x.otros ? '#DAD7D5' : paleta[k]) }), el('span', { class: 'nom', text: x.k, title: x.k }),
+        el('span', { class: 'clave', style: 'background:' + colorDe(x, k) }), el('span', { class: 'nom', text: x.k, title: x.k }),
         el('span', { class: 'n', text: fmt.format(x.v) }), el('span', { class: 'pct', text: Math.round(100 * x.v / total) + '%' })]);
       if (!x.otros && filtro) {
-        item.addEventListener('click', () => filtrarPor(filtro, x.k));
-        item.addEventListener('keydown', ev => { if (ev.key === 'Enter') filtrarPor(filtro, x.k); });
+        item.addEventListener('click', () => aplicar(x.k));
+        item.addEventListener('keydown', ev => { if (ev.key === 'Enter') aplicar(x.k); });
       }
       lista.appendChild(item);
     });
